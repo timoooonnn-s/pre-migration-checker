@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Snapshots are work data (rule R8): never commit them
+snapshots/
+*.snapshot/
+result*.json

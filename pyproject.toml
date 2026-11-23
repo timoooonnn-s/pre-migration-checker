@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "migration-check"
+version = "0.1.0"
+description = "Snapshot switches before and after a change, then compare by MAC, LLDP neighbour, VLAN and port"
+readme = "README.md"
+requires-python = ">=3.11"  # the work server (decision 0008)
+dependencies = [
+    # pip cannot express "the sibling checkout"; install it first: pip install -e ../fabric-engine-parser
+    "fabric-weft",
+]
+
+[project.optional-dependencies]
+capture = ["netmiko>=4.3,<5"]  # only `migration-check snap` imports it
+dev = ["pytest>=7", "ruff>=0.4", "mypy>=1.10"]
+
+[project.scripts]
+migration-check = "migration_check.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+migration_check = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.mypy]
+files = ["src", "tests"]
+python_version = "3.11"
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["netmiko", "netmiko.*", "yaml"]
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "C4", "PIE", "RET", "PT"]
+ignore = [
+    "PLR2004",  # magic values: column counts and VLAN bounds read better inline
+    "PLR0913",  # dataclass-like constructors
+    "PLC0415",  # netmiko and PyYAML are imported where needed, on purpose (decision 0008)
+    "PLR0911",  # a decision table of early returns (roles.py) reads better than nesting
+]
