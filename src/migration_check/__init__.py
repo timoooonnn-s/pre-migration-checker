@@ -7,4 +7,4 @@ comparison = compare([load(Path("snapshots/pre"))], load(Path("snapshots/post"))
 print(render_text(comparison))
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

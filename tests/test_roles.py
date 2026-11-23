@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from migration_check.model import DeviceState, MacSighting, Neighbor, Platform, Role
-from migration_check.roles import PortRef, assign_roles
+from migration_check.model import DeviceState, MacSighting, Neighbor, Platform, PortKey, Role
+from migration_check.roles import assign_roles
 
 AP_MAC = "00:00:00:00:0a:01"
 
@@ -15,8 +15,8 @@ def _neighbor(port: str, capabilities: str, chassis: str = "00:00:00:00:ff:01") 
 def _role(
     sighting: MacSighting,
     neighbors: tuple[Neighbor, ...] = (),
-    uplinks: tuple[PortRef, ...] = (),
-    edges: tuple[PortRef, ...] = (),
+    uplinks: tuple[PortKey, ...] = (),
+    edges: tuple[PortKey, ...] = (),
 ) -> Role:
     state = DeviceState("sw", Platform.BOSS, macs=(sighting,), neighbors=neighbors)
     return assign_roles(state, uplinks=uplinks, edges=edges).macs[0].role

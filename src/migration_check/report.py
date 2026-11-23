@@ -7,14 +7,16 @@ from collections.abc import Iterable, Sequence
 from dataclasses import asdict
 from typing import Any
 
-from migration_check.compare import Comparison, LoadedSnapshot, MacResult, Verdict
-from migration_check.model import DeviceState, MacSighting, Neighbor, Role
+from migration_check.compare import Comparison, LoadedSnapshot, MacResult, PortCheck, Verdict
+from migration_check.model import DeviceState, MacSighting, Neighbor, PortKey, Role
+from migration_check.watch import Round
 
 NEW_MACS_SHOWN = 20
 
 _VERDICT_LINES = (
     (Verdict.MISSING, "missing", "seen nowhere"),
     (Verdict.WRONG_VLAN, "wrong VLAN", "seen, but only in another VLAN"),
+    (Verdict.OTHER_PORT, "other port", "on an access port, but not the one the port map says"),
     (Verdict.ELSEWHERE, "elsewhere", "same VLAN, but only over an uplink or through the fabric"),
     (Verdict.FOUND, "found", "on an access port, same VLAN"),
 )
@@ -33,6 +35,8 @@ def render_text(comparison: Comparison) -> str:
         else f"all {total} edge MACs seen after the change"
     )
     for verdict, label, meaning in _VERDICT_LINES:
+        if verdict is Verdict.OTHER_PORT and not comparison.port_checks:
+            continue  # without a port map there is no "other" port
         lines.append(f"  {label:<11}{len(comparison.with_verdict(verdict)):>6}  {meaning}")
 
     if comparison.problems:
@@ -57,6 +61,13 @@ def render_text(comparison: Comparison) -> str:
     if wrong_vlan:
         lines += _section(f"WRONG VLAN ({len(wrong_vlan)})")
         lines += [_moved_line(result, show_vlan_after=True) for result in wrong_vlan]
+
+    other_port = comparison.with_verdict(Verdict.OTHER_PORT)
+    if other_port:
+        lines += _section(f"OTHER PORT ({len(other_port)}): swapped cables, or the sheet is wrong")
+        lines += [_other_port_line(result) for result in other_port]
+
+    lines += _port_map_section(comparison.port_checks)
 
     elsewhere = comparison.with_verdict(Verdict.ELSEWHERE)
     if elsewhere:
@@ -127,6 +138,60 @@ def _moved_line(result: MacResult, *, show_vlan_after: bool) -> str:
         f"  {result.before.mac}  VLAN {result.before.vlan_id:<5} "
         f"before {result.before.location}  ->  after {after}{_paren(result.ip)}"
     )
+
+
+def _port(key: PortKey) -> str:
+    return f"{key[0]} port {key[1]}"
+
+
+def _other_port_line(result: MacResult) -> str:
+    expected = " or ".join(_port(key) for key in result.expected_ports)
+    found = "; ".join(s.location for s in result.after)
+    return (
+        f"  {result.before.mac}  VLAN {result.before.vlan_id:<5} {result.before.location}"
+        f"  ->  sheet: {expected}, found: {found}"
+    )
+
+
+def _port_map_section(checks: Sequence[PortCheck]) -> list[str]:
+    """Only the links with a problem: the per-link MAC check is switch-migrator's
+    verification; this tool adds the scope-wide view (decision 0010)."""
+    if not checks:
+        return []
+    with_problem = [check for check in checks if check.problem]
+    up = sum(1 for check in checks if check.new_up)
+    lines = _section(
+        f"PORT MAP: {len(checks)} link(s), {up} new port(s) up, {len(with_problem)} with a problem"
+    )
+    lines += [
+        f"  {_port(c.old)}  ->  {_port(c.new)}: {c.problem}"
+        f" ({c.macs_before} edge MAC(s) before, {c.macs_back} back on the new port)"
+        for c in with_problem
+    ]
+    return lines
+
+
+def trend_line(rounds: Sequence[Round]) -> str:
+    """One line per watch round: how many are still not found, and how many came back."""
+    current = rounds[-1].comparison
+    taken = current.after.snapshot.taken_at
+    counts = ", ".join(
+        f"{label} {len(current.with_verdict(verdict))}"
+        for verdict, label, _ in _VERDICT_LINES
+        if verdict is not Verdict.FOUND
+        and (current.port_checks or verdict is not Verdict.OTHER_PORT)
+    )
+    line = (
+        f"round {rounds[-1].number:>2}  {taken.strftime('%H:%M:%S') if taken else '--:--:--'}"
+        f"  not found {len(current.not_found):>4} of {len(current.results)}  ({counts})"
+    )
+    if len(rounds) > 1:
+        before = {(r.before.mac, r.before.vlan_id) for r in rounds[-2].comparison.not_found}
+        now = {(r.before.mac, r.before.vlan_id) for r in current.not_found}
+        line += f"  back since last round {len(before - now)}"
+    if current.problems:
+        line += f"  PROBLEMS {len(current.problems)}"
+    return line
 
 
 def _neighbor_section(lost: Sequence[Neighbor], new: Sequence[Neighbor]) -> list[str]:
@@ -225,6 +290,7 @@ def to_json(comparison: Comparison) -> dict[str, Any]:
                 "vlan_expected": r.expected_vlan,
                 "ip": r.ip,
                 "neighbor": r.neighbor,
+                "expected_ports": [list(key) for key in r.expected_ports],
                 "before": sighting(r.before),
                 "after": [sighting(s) for s in r.after],
             }
@@ -235,5 +301,8 @@ def to_json(comparison: Comparison) -> dict[str, Any]:
         "lost_neighbors": [asdict(n) for n in comparison.lost_neighbors],
         "new_neighbors": [asdict(n) for n in comparison.new_neighbors],
         "vlan_map": {str(old): new for old, new in comparison.vlan_map.items()},
+        "port_map": [
+            asdict(check) | {"problem": check.problem} for check in comparison.port_checks
+        ],
         "notes": list(comparison.notes),
     }

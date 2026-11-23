@@ -58,3 +58,12 @@ Carried over from fabric-weft; they hold for every change and are not re-debated
     a three-line sample as its only evidence. A real capture from work is the first
     thing needed (see `PLAN.md`).
   - *Ines:* standard library plus fabric-weft; netmiko only for `snap` (decision 0008).
+- **2026-11-23 (v0.2.0):** watch mode, port map, switch-migrator integration (user).
+  - *Pascal:* switch-migrator's sheet reader and per-link verification are good and stay
+    there. This tool gets the map as plain pairs; no second sheet reader (0010, 0012).
+  - *Kurt:* `other-port` is the verdict worth having: swapped cables show up as two of them.
+  - *Ana:* the first after snapshot over-reports; `watch` turns "run it again" into a
+    trend line, and stops on its own (0011).
+  - *Margrit:* `snap` with plain netmiko is unproven on old BOSS; switch-migrator's
+    runners are the ones known to connect. Hence pluggable sessions (0009).
+  - *Ines:* no openpyxl here, no pip extra in switch-migrator that cannot resolve.

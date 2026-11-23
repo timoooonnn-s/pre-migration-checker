@@ -11,6 +11,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+PortKey = tuple[str, str]  # (device, port): a port anywhere in the scope
+
 
 class Platform(StrEnum):
     FABRIC_ENGINE = "fabric-engine"

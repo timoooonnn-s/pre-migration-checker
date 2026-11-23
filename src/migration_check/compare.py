@@ -9,12 +9,14 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
-from migration_check.model import DeviceState, MacSighting, Neighbor, Platform, Role
+from migration_check.model import DeviceState, MacSighting, Neighbor, Platform, PortKey, Role
 from migration_check.platforms import read_device
-from migration_check.roles import PortRef, assign_roles
+from migration_check.roles import assign_roles
 from migration_check.snapshot import Snapshot, read_snapshot
 
 LOCAL_ROLES = frozenset({Role.EDGE, Role.ACCESS_POINT})
+
+PortMap = Mapping[PortKey, PortKey]  # old (device, port) -> new (device, port), decision 0010
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,8 +36,8 @@ def load(
     path: Path,
     *,
     platform: Platform | None = None,
-    uplinks: Collection[PortRef] = (),
-    edges: Collection[PortRef] = (),
+    uplinks: Collection[PortKey] = (),
+    edges: Collection[PortKey] = (),
 ) -> LoadedSnapshot:
     snapshot = read_snapshot(path, default_platform=platform)
     devices = tuple(
@@ -46,6 +48,7 @@ def load(
 
 class Verdict(StrEnum):
     FOUND = "found"
+    OTHER_PORT = "other-port"  # found on an access port, but not where the port map says
     ELSEWHERE = "elsewhere"
     WRONG_VLAN = "wrong-vlan"
     MISSING = "missing"
@@ -59,6 +62,31 @@ class MacResult:
     after: tuple[MacSighting, ...] = ()  # the sightings the verdict is based on
     ip: str | None = None
     neighbor: str | None = None  # the LLDP neighbour on the old port, e.g. a phone
+    expected_ports: tuple[PortKey, ...] = ()  # where the port map says it went; () unmapped
+
+
+@dataclass(frozen=True, slots=True)
+class PortCheck:
+    """One row of the port map: the old port, where it went, and what came back."""
+
+    old: PortKey
+    new: PortKey
+    old_up: bool | None  # None: the old device or port is not in the baseline
+    new_up: bool | None  # None: the new device or port is not in the after snapshot
+    macs_before: int  # edge MACs on the old port
+    macs_back: int  # of those, found on the new port
+
+    @property
+    def problem(self) -> str | None:
+        """What is wrong with the link itself. MACs not back on an up port is a
+        per-MAC matter (other-port, missing, ...), not a port problem."""
+        if self.new_up is None:
+            return "new port not in the after snapshot"
+        if not self.new_up:
+            return "new port down"
+        if self.old_up is None:
+            return "old port not in the baseline"
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +106,7 @@ class Comparison:
     new_neighbors: tuple[Neighbor, ...]
     vlans_gone: tuple[VlanGone, ...]
     vlan_map: Mapping[int, int] = field(default_factory=dict)
+    port_checks: tuple[PortCheck, ...] = ()  # only with a port map
     notes: tuple[str, ...] = ()
 
     def with_verdict(self, verdict: Verdict) -> tuple[MacResult, ...]:
@@ -110,10 +139,14 @@ def compare(
     before: Sequence[LoadedSnapshot],
     after: LoadedSnapshot,
     vlan_map: Mapping[int, int] | None = None,
+    port_map: PortMap | None = None,
 ) -> Comparison:
     """Every edge MAC of the baseline (all `before` snapshots merged, the latest
-    sighting wins) looked up among every sighting `after` (decision 0005)."""
+    sighting wins) looked up among every sighting `after` (decision 0005). With a
+    port map, a MAC found on another access port than its row says is `other-port`
+    (decision 0010)."""
     vlan_map = dict(vlan_map or {})
+    port_map = dict(port_map or {})
     before = _chronological(before)
     before_devices = [device for loaded in before for device in loaded.devices]
 
@@ -135,7 +168,14 @@ def compare(
     old_neighbors = _neighbors_by_port(before_devices)
 
     results = tuple(
-        _result(sighting, seen_after.get(sighting.mac, []), vlan_map, ip_by_mac, old_neighbors)
+        _result(
+            sighting,
+            seen_after.get(sighting.mac, []),
+            vlan_map=vlan_map,
+            ip_by_mac=ip_by_mac,
+            old_neighbors=old_neighbors,
+            expected_ports=tuple(port_map[key] for key in _keys(sighting) if key in port_map),
+        )
         for sighting in sorted(baseline.values(), key=lambda s: (s.device, s.ports, s.mac))
     )
 
@@ -157,21 +197,30 @@ def compare(
         new_neighbors=new,
         vlans_gone=_vlans_gone(results, before_devices, after.devices),
         vlan_map=vlan_map,
-        notes=_blind_spots(before, after, vlan_map),
+        port_checks=_port_checks(port_map, results, before_devices, after.devices),
+        notes=_blind_spots(before, after, vlan_map, results, port_map),
     )
+
+
+def _keys(sighting: MacSighting) -> list[PortKey]:
+    return [(sighting.device, port) for port in sighting.ports]
 
 
 def _result(
     before: MacSighting,
     seen: list[MacSighting],
+    *,
     vlan_map: Mapping[int, int],
     ip_by_mac: Mapping[str, str],
-    old_neighbors: Mapping[tuple[str, str], list[Neighbor]],
+    old_neighbors: Mapping[PortKey, list[Neighbor]],
+    expected_ports: tuple[PortKey, ...],
 ) -> MacResult:
     expected = vlan_map.get(before.vlan_id, before.vlan_id)
     local = [s for s in seen if s.role in LOCAL_ROLES and s.vlan_id == expected]
     same_vlan = [s for s in seen if s.vlan_id == expected]
-    if local:
+    if local and expected_ports and not any(set(_keys(s)) & set(expected_ports) for s in local):
+        verdict, after = Verdict.OTHER_PORT, local
+    elif local:
         verdict, after = Verdict.FOUND, local
     elif same_vlan:
         verdict, after = Verdict.ELSEWHERE, same_vlan
@@ -195,11 +244,30 @@ def _result(
         after=tuple(after),
         ip=ip_by_mac.get(before.mac),
         neighbor=neighbor,
+        expected_ports=expected_ports,
     )
 
 
-def _neighbors_by_port(devices: Sequence[DeviceState]) -> dict[tuple[str, str], list[Neighbor]]:
-    by_port: dict[tuple[str, str], list[Neighbor]] = defaultdict(list)
+def _port_checks(
+    port_map: PortMap,
+    results: Sequence[MacResult],
+    before: Sequence[DeviceState],
+    after: Sequence[DeviceState],
+) -> tuple[PortCheck, ...]:
+    old_up = {(p.device, p.port): p.oper_up for d in before for p in d.ports}  # latest wins
+    new_up = {(p.device, p.port): p.oper_up for d in after for p in d.ports}
+    checks = []
+    for old, new in sorted(port_map.items()):
+        on_old_port = [r for r in results if old in _keys(r.before)]
+        back = [r for r in on_old_port if any(new in _keys(s) for s in r.after)]
+        checks.append(
+            PortCheck(old, new, old_up.get(old), new_up.get(new), len(on_old_port), len(back))
+        )
+    return tuple(checks)
+
+
+def _neighbors_by_port(devices: Sequence[DeviceState]) -> dict[PortKey, list[Neighbor]]:
+    by_port: dict[PortKey, list[Neighbor]] = defaultdict(list)
     for device in devices:
         for neighbor in device.neighbors:
             by_port[(neighbor.device, neighbor.local_port)].append(neighbor)
@@ -234,7 +302,11 @@ def _vlans_gone(
 
 
 def _blind_spots(
-    before: Sequence[LoadedSnapshot], after: LoadedSnapshot, vlan_map: Mapping[int, int]
+    before: Sequence[LoadedSnapshot],
+    after: LoadedSnapshot,
+    vlan_map: Mapping[int, int],
+    results: Sequence[MacResult],
+    port_map: PortMap,
 ) -> tuple[str, ...]:
     """What this comparison cannot see, printed in every report (decision 0007)."""
     notes = [
@@ -251,6 +323,13 @@ def _blind_spots(
     if vlan_map:
         pairs = ", ".join(f"{old}->{new}" for old, new in sorted(vlan_map.items()))
         notes.append(f"VLANs translated before comparing: {pairs}.")
+    if port_map:
+        unmapped = {r.before.location for r in results if not r.expected_ports}
+        if unmapped:
+            notes.append(
+                f"{len(unmapped)} old port(s) with edge MACs are not in the port map: "
+                "their MACs are checked across all switches, not against a new port."
+            )
     for loaded in (*before, after):
         notes.extend(f"{loaded.snapshot.title}: {note}" for note in loaded.snapshot.notes)
     return tuple(notes)

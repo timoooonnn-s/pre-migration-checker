@@ -3,11 +3,16 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from migration_check.capture import _capture_device, looks_rejected, parse_target, read_inventory
+from migration_check.capture import (
+    Target,
+    capture,
+    looks_rejected,
+    parse_target,
+    read_inventory,
+)
 from migration_check.cli import main
 from migration_check.compare import load
 from migration_check.model import Platform
@@ -114,46 +119,43 @@ def test_rejection_is_recognised_behind_the_voss_banner() -> None:
     assert looks_rejected(banner + "VLAN  STATUS\n") is None
 
 
-class _FakeConnection:
-    def __init__(self, **_: Any) -> None:
-        pass
+class _FakeSession:
+    def __init__(self, _: Target) -> None:
+        self.closed = False
 
-    def __enter__(self) -> _FakeConnection:
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        pass
-
-    def enable(self) -> None:
-        raise ValueError("no enable on this account")
-
-    def send_command(self, command: str, read_timeout: int) -> str:
+    def run(self, command: str) -> str:
         if command == "show mlt":
             raise TimeoutError("read timed out")
         if command == "show vlan":
             return "% Invalid input detected at '^' marker."
         return BOSS_MAC_SAMPLE if command == "show mac-address-table" else ""
 
+    def close(self) -> None:
+        self.closed = True
+
 
 def test_capture_records_every_outcome_and_keeps_going(tmp_path: Path) -> None:
-    writer = SnapshotWriter(tmp_path / "pre")
-    target = parse_target("192.0.2.10=old-1", Platform.BOSS)
-    writer.add_device(target.name, target.platform, target.host)
+    sessions: list[_FakeSession] = []
+
+    def connect(target: Target) -> _FakeSession:
+        if target.name == "unreachable":
+            raise ConnectionRefusedError("port 22")
+        sessions.append(_FakeSession(target))
+        return sessions[-1]
+
+    targets = [parse_target("192.0.2.10=old-1", Platform.BOSS),
+               parse_target("192.0.2.99=unreachable", Platform.BOSS)]  # fmt: skip
     log: list[str] = []
-    _capture_device(
-        _FakeConnection, target, writer, username="user", password="secret", log=log.append
-    )
-    writer.finish()
+    capture(targets, tmp_path / "pre", connect, label="pre", log=log.append)
 
     meta = json.loads((tmp_path / "pre" / "snapshot.json").read_text())
     statuses = {c: e["status"] for c, e in meta["devices"]["old-1"]["commands"].items()}
     assert statuses == {
-        boss.MAC_TABLE: "ok",
-        boss.LLDP: "ok",
-        boss.MLTS: "failed",
-        boss.VLANS: "rejected",
+        boss.MAC_TABLE: "ok", boss.LLDP: "ok", boss.MLTS: "failed", boss.VLANS: "rejected",
         boss.PORTS: "ok",
-    }
-    assert "secret" not in (tmp_path / "pre" / "snapshot.json").read_text()
-    assert log[0].startswith("old-1: enable failed")
+    }  # fmt: skip
+    unreachable = meta["devices"]["unreachable"]["commands"]
+    assert {entry["status"] for entry in unreachable.values()} == {"failed"}
+    assert sessions[0].closed
+    assert "unreachable: cannot connect: port 22" in log
     assert load(tmp_path / "pre").devices[0].macs  # the rest of the switch still counts

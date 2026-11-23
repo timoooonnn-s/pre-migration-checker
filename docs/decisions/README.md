@@ -13,3 +13,7 @@ record that says which one it supersedes.
 | 0006 | Platforms: Fabric Engine through fabric-weft, BOSS through an adapter here |
 | 0007 | Lenient parsing, loud about it; blind spots in every report |
 | 0008 | Dependencies |
+| 0009 | How a switch is reached is pluggable |
+| 0010 | Port map: a refinement, not a second verification |
+| 0011 | Watch until the result settles |
+| 0012 | switch-migrator calls this tool |

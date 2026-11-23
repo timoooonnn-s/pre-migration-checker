@@ -6,15 +6,13 @@ from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import replace
 
-from migration_check.model import DeviceState, MacSighting, Neighbor, Role
-
-PortRef = tuple[str, str]  # (device, port), as given with --uplink / --edge
+from migration_check.model import DeviceState, MacSighting, Neighbor, PortKey, Role
 
 
 def assign_roles(
     state: DeviceState,
-    uplinks: Collection[PortRef] = (),
-    edges: Collection[PortRef] = (),
+    uplinks: Collection[PortKey] = (),
+    edges: Collection[PortKey] = (),
 ) -> DeviceState:
     neighbors_by_port: dict[str, list[Neighbor]] = defaultdict(list)
     for neighbor in state.neighbors:
@@ -29,8 +27,8 @@ def assign_roles(
 def _role(
     sighting: MacSighting,
     neighbors_by_port: dict[str, list[Neighbor]],
-    uplinks: Collection[PortRef],
-    edges: Collection[PortRef],
+    uplinks: Collection[PortKey],
+    edges: Collection[PortKey],
 ) -> Role:
     if sighting.own:
         return Role.SWITCH

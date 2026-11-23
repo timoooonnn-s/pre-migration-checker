@@ -43,11 +43,45 @@ migration-check diff --before snapshots/pre-day-before --before snapshots/pre \
 - `--inventory` takes switch-migrator's `switches.yaml` or a CSV (`name,host,platform`).
 - The password is asked for, or read from `MIGRATION_CHECK_PASSWORD`; the user name from
   `--username`, `MIGRATION_CHECK_USERNAME` or your login. Neither is ever written.
-- `diff` also reads switch-migrator `--save-raw` folders (same layout).
+- `diff` also reads switch-migrator `--save-raw` folders (same layout). For a folder
+  whose files do not tell the platform: `--assume-platform boss|fe`.
 - Exit codes: `0` clean, `1` something to look at, `2` could not run.
 
-**Run `diff` again a few minutes after the change.** A device that has not sent a frame
-yet is in no MAC table and shows as missing until it does.
+**A device that has not sent a frame since the change is in no MAC table yet** and shows
+as missing until it does. So instead of one `diff`, let `watch` take the after snapshots:
+
+```bash
+migration-check watch snapshots/post --before snapshots/pre --device 10.2.0.41=leaf-01 \
+                --platform fe --interval 120 --rounds 15 --stable 3
+# round  1  23:41:05  not found   31 of 212  (missing 27, wrong VLAN 1, elsewhere 3)
+# round  2  23:43:09  not found   12 of 212  (missing 8, wrong VLAN 1, elsewhere 3)  back since last round 19
+# ...
+# stopped after round 5: the number not found stopped falling
+```
+
+Each round is a normal snapshot (`snapshots/post/round-NN`); the last round's full
+report is printed.
+
+### With the cabling sheet: `--port-map`
+
+```bash
+migration-check diff --before snapshots/pre --after snapshots/post --port-map Cabling.csv
+```
+
+A CSV with the columns 'Old switch', 'Old port', 'New switch', 'New port' (switch-migrator's
+`--csv` export of the Cabling sheet works as it is). It adds the verdict **other port**:
+the MAC is back on an access port, but not on the one its row says. Two of those next to
+each other are swapped cables. Rows whose new port is down or unknown are listed. The
+.xlsx sheet is read by switch-migrator (below), not here.
+
+### From switch-migrator
+
+`switch-migrator --verify-migration cabling.xlsx --mac-baseline output-pre/raw` runs this
+comparison as part of its verification: it reads the new switches through its own
+connections (legacy SSH for old ERS, console server, `--offline`), uses the sheet as the
+port map and writes `mac-check-<timestamp>.txt/.json` with its other reports
+(decision 0012). For very old BOSS gear, take the baseline that way too: plain netmiko
+may not connect where switch-migrator does (decision 0009).
 
 ## How it decides
 
@@ -57,9 +91,9 @@ yet is in no MAC table and shows as missing until it does.
   or behind a WLAN AP are counted per device but not compared. LLDP decides: a neighbour
   advertising Bridge or Router (and not Telephone or WLAN) makes a port an uplink.
   Override with `--uplink DEVICE:PORT` / `--edge DEVICE:PORT`.
-- **Verdicts** (0005): found · elsewhere (same VLAN, but over an uplink / via another BEB:
-  patched somewhere else) · wrong VLAN (port config, or NAC) · missing.
-  `--vlan-map OLD=NEW` for VLANs renumbered on purpose.
+- **Verdicts** (0005, 0010): found · other port (only with a port map) · elsewhere (same
+  VLAN, but over an uplink / via another BEB: patched somewhere else) · wrong VLAN (port
+  config, or NAC) · missing. `--vlan-map OLD=NEW` for VLANs renumbered on purpose.
 - **Lenient and loud** (0007): an unread line, a rejected command or a missing file is a
   problem printed at the top and makes the exit code 1.
 

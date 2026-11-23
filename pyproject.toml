@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "migration-check"
-version = "0.1.0"
+version = "0.2.0"
 description = "Snapshot switches before and after a change, then compare by MAC, LLDP neighbour, VLAN and port"
 readme = "README.md"
 requires-python = ">=3.11"  # the work server (decision 0008)
@@ -14,7 +14,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-capture = ["netmiko>=4.3,<5"]  # only `migration-check snap` imports it
+capture = [  # only snap and watch import them
+    "netmiko>=4.3,<5",
+    "paramiko>=3.4,<4",  # 4.x dropped the ssh-dss host keys old ERS/BOSS still use (0009)
+]
 dev = ["pytest>=7", "ruff>=0.4", "mypy>=1.10"]
 
 [project.scripts]
