@@ -26,6 +26,32 @@ pip install -e ../fabric-engine-parser      # or from the internal mirror
 pip install -e '.[capture]'                 # '.[dev]' to work on it
 ```
 
+### One-file bundle (no git on the target)
+
+```bash
+python3 tools/make-bundle.py     # -> dist/pre-migration-checker-bundle-<version>-fabric-weft-<version>.py
+```
+
+One self-extracting text file with migration-check **and** fabric-weft (read
+from `../fabric-engine-parser`, unpacked to `vendor/fabric-weft/`, only its
+`src/`, `pyproject.toml` and `README.md`). On the target:
+
+```bash
+python3 pre-migration-checker-bundle-<...>.py         # new ./pre-migration-checker, or update the copy you are in
+python3 pre-migration-checker-bundle-<...>.py --list  # what is inside
+```
+
+It prints the install line - `pip install -e vendor/fabric-weft -e '.[capture]'`
+into a Python 3.11+ `.venv` - and the one that adds migration-check to
+switch-migrator's venv for its MAC check. netmiko and paramiko still come from
+pip. An update rewrites only what changed, removes what an earlier bundle
+installed and this one dropped (`.pre-migration-checker-files`), and never
+touches snapshots, results, `.venv` or `.git`; a SHA-256 stops a damaged
+attachment before anything is written. The name carries both versions; the same
+contents under an existing name are a no-op, different contents are refused
+until one of them is bumped (`--force` overrides). `vendor/` and the file list
+are git-ignored, so unpacking into a checkout adds nothing untracked.
+
 ## Use
 
 ```bash

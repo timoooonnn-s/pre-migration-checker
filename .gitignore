@@ -226,3 +226,8 @@ __marimo__/
 snapshots/
 *.snapshot/
 result*.json
+
+# what a bundle unpacks (tools/make-bundle.py): fabric-weft (its source is
+# ../fabric-engine-parser) and the list of the files it installed
+vendor/
+.pre-migration-checker-files
