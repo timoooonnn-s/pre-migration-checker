@@ -1,3 +1,9 @@
+> [!IMPORTANT]
+> **Project Moved**
+> 
+> Further development in this repository has been discontinued. This project has evolved into a sub-feature of **[switch-migrator](https://github.com/timoooonnn-s/switch-migrator)**. Please check out the main project there for future updates.
+
+
 # migration-check
 
 **Snapshot the switches before a change and after it, then compare by what matters:**
