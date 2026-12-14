@@ -9,8 +9,9 @@ description = "Snapshot switches before and after a change, then compare by MAC,
 readme = "README.md"
 requires-python = ">=3.11"  # the work server (decision 0008)
 dependencies = [
-    # pip cannot express "the sibling checkout"; install it first: pip install -e ../fabric-engine-parser
-    "fabric-weft",
+    # our own package: installed from vendor/ (bundle) or the sibling checkout, never from
+    # an index (the name is not reserved on PyPI): pip install -e ../fabric-engine-parser
+    "fabric-weft>=0.1,<0.2",
 ]
 
 [project.optional-dependencies]

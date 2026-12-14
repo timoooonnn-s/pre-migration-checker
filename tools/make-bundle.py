@@ -78,12 +78,13 @@ SITE_FILES = (
     r"|(^|/)[^/]*\.snapshot(/|$)|(^|/)result[^/]*\.json$|\.(pyc|log)$"
 )
 REQUIRES = (3, 11)                      # the tool's own Python floor (pyproject)
-SETUP = "-e vendor/fabric-weft -e '.[capture]'"   # pip install arguments, run in the target
+# pip install steps, run in order inside the target
+INSTALL = ("-e vendor/fabric-weft -e '.[capture]'",)
 EXAMPLES: tuple[tuple[str, str], ...] = ()
 CHECK = ".venv/bin/migration-check --version"
 NOTES = (
-    "switch-migrator's MAC check: install it into switch-migrator's venv too (Python 3.11+),",
-    "  from here: <switch-migrator>/.venv/bin/pip install -e vendor/fabric-weft -e .",
+    "This bundle is for migration-check on its own. switch-migrator's bundle brings its own",
+    "copy of migration-check and fabric-weft - its MAC check does not need this one.",
 )
 # ------------------------------------------------------------------------------------------
 
@@ -167,7 +168,7 @@ def render(name: str, version: str, title: str, raw: bytes) -> str:
         "SHA256": hashlib.sha256(raw).hexdigest(),
         "SITE_FILES": repr(SITE_FILES),
         "REQUIRES": repr(REQUIRES),
-        "SETUP": SETUP,
+        "INSTALL": repr(INSTALL),
         "EXAMPLES": repr(EXAMPLES),
         "CHECK": CHECK,
         "NOTES": repr(NOTES),
@@ -268,10 +269,12 @@ MANIFEST = "@@MANIFEST@@"
 VERSION_FILE = "@@VERSION_FILE@@"
 SITE_FILES = re.compile(@@SITE_FILES@@)
 REQUIRES = @@REQUIRES@@
-SETUP = "@@SETUP@@"
+INSTALL = @@INSTALL@@
 EXAMPLES = @@EXAMPLES@@
 CHECK = "@@CHECK@@"
 NOTES = @@NOTES@@
+# a change to one of these means: run the pip steps again
+DEPENDENCY_FILES = re.compile(r"(^|/)(pyproject\.toml|(requirements|constraints)[^/]*\.txt)$")
 PAYLOAD = """
 @@PAYLOAD@@
 """
@@ -377,12 +380,14 @@ def next_steps(target, changed):
                                                REQUIRES[0], REQUIRES[1], python))
     else:
         python = "python3"
+    steps = ["         .venv/bin/pip install %s" % step for step in INSTALL]
     if not os.path.isdir(os.path.join(target, ".venv")):
-        print("Install: cd %s && %s -m venv .venv && .venv/bin/pip install %s"
-              % (target, python, SETUP))
-    elif any(n.endswith("pyproject.toml") for n in changed):
-        print("Update:  the dependencies changed - cd %s && .venv/bin/pip install %s"
-              % (target, SETUP))
+        print("Install: cd %s" % target)
+        print("         %s -m venv .venv" % python)
+        print("\n".join(steps))
+    elif any(DEPENDENCY_FILES.search(n) for n in changed):
+        print("Update:  the dependencies changed - cd %s, then" % target)
+        print("\n".join(steps))
     else:
         print("Update:  .venv is there and the dependencies did not change - nothing to install.")
     for site, example in EXAMPLES:

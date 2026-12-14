@@ -48,9 +48,9 @@ python3 pre-migration-checker-bundle-<...>.py --list  # what is inside
 ```
 
 It prints the install line - `pip install -e vendor/fabric-weft -e '.[capture]'`
-into a Python 3.11+ `.venv` - and the one that adds migration-check to
-switch-migrator's venv for its MAC check. netmiko and paramiko still come from
-pip. An update rewrites only what changed, removes what an earlier bundle
+into a Python 3.11+ `.venv`. netmiko and paramiko still come from pip. This
+bundle is for migration-check on its own: switch-migrator's bundle carries its
+own copy of migration-check and fabric-weft for its MAC check. An update rewrites only what changed, removes what an earlier bundle
 installed and this one dropped (`.pre-migration-checker-files`), and never
 touches snapshots, results, `.venv` or `.git`; a SHA-256 stops a damaged
 attachment before anything is written. The name carries both versions; the same
